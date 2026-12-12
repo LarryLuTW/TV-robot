@@ -16,14 +16,17 @@ jobs:
     runs-on: ${{ matrix.os }}
 
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
 
       - name: Install Linux dependencies
         if: matrix.os == 'ubuntu-latest'
         run: sudo apt-get update && sudo apt-get install -y libxdo-dev
 
+      - name: Run tests
+        run: cargo test --locked
+
       - name: Build (release)
-        run: cargo build --release --verbose
+        run: cargo build --locked --release --verbose
 
       - name: Smoke test (Unix)
         if: matrix.os != 'windows-latest'

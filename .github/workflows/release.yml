@@ -34,10 +34,10 @@ jobs:
             binary: tv-robot.exe
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
 
       - name: Build (release)
-        run: cargo build --release --verbose
+        run: cargo build --locked --release --verbose
 
       - name: Smoke test (macOS)
         if: matrix.os == 'macos-latest'
