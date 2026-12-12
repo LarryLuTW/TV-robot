@@ -5,7 +5,7 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, shrink-to-fit=no" />
     <link href="https://fonts.googleapis.com/css2?family=Roboto:wght@400;500&display=swap" rel="stylesheet">
-    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/7.0.1/css/all.min.css">
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/7.3.1/css/all.min.css" integrity="sha384-qrALq7+6jBOZIQsNnT6xGkMDru64qD6uTlDra39xrt2SoXl4pO3FX6Roz/RpR/BS" crossorigin="anonymous">
     <style>
       :root {
         --primary: #3498db;
@@ -173,15 +173,22 @@
       </div>
       
       <div class="button-grid">
+        <button id="double_click" type="button" class="remote-button small-button" disabled>
+          滑鼠雙擊
+        </button>
+        <p id="mouse_status" aria-live="polite">掃描終端機上的 QR code 以啟用滑鼠雙擊。</p>
+      </div>
+
+      <div class="button-grid">
         <button id="sleep" class="remote-button small-button btn-danger">
           <i class="fas fa-power-off"></i>
         </button>
       </div>
     </div>
 
-    <script src="https://code.jquery.com/jquery-3.6.0.min.js"></script>
-    <script src="https://cdn.jsdelivr.net/npm/axios@1.12.2/dist/axios.min.js"></script>
-    <script src="https://cdnjs.cloudflare.com/ajax/libs/rxjs/7.8.2/rxjs.umd.min.js"></script>
+    <script src="https://code.jquery.com/jquery-4.1.0.min.js" integrity="sha384-UGSi5euAzE1p4sK41+yKs3vtdPcidmaW6fY2NUITZkjIPyMVUUYB/BV4A5Oa8uu2" crossorigin="anonymous"></script>
+    <script src="https://cdn.jsdelivr.net/npm/axios@1.22.0/dist/axios.min.js" integrity="sha384-fwqZ41RyKyKqHok2nJs3RlvbhfnG5NBrBq4PIf4CYkgMCyu/EVjQbXg2tvBcrEt2" crossorigin="anonymous"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/rxjs/7.8.2/rxjs.umd.min.js" integrity="sha384-FAvLcyk15/EXBUyCyRYIJjDOQTh8OxApKKZFgT9XYxmXaMFD8tqeE/Z9vImYR/L/" crossorigin="anonymous"></script>
 
     <script>
       const $space = $('#space');
@@ -215,13 +222,61 @@
         });
       });
 
-      $space.click(() => {
+      $space.on('click', () => {
         axios.post('/api/space').catch((err) => alert(err));
       });
 
-      $volDown.click(() => axios.post('/api/volume_down').catch((err) => alert(err)));
-      $volUp.click(() => axios.post('/api/volume_up').catch((err) => alert(err)));
-      $sleep.click(() => {
+      const mouseButton = document.getElementById('double_click');
+      const mouseStatus = document.getElementById('mouse_status');
+      const mouseStorageKey = 'tv-robot-mouse-token';
+      const mouseParam = new URLSearchParams(window.location.hash.slice(1)).get('mouse');
+      let mouseToken = null;
+      if (mouseParam && /^[0-9a-f]{32}$/.test(mouseParam)) {
+        mouseToken = mouseParam;
+        try {
+          sessionStorage.setItem(mouseStorageKey, mouseToken);
+          history.replaceState(null, '', window.location.pathname + window.location.search);
+        } catch (_) {
+          // Pairing still works on this page if storage is unavailable.
+        }
+      } else {
+        try {
+          mouseToken = sessionStorage.getItem(mouseStorageKey);
+        } catch (_) {
+          // Keyboard controls still work without session storage.
+        }
+      }
+
+      if (mouseToken) {
+        mouseButton.disabled = false;
+        mouseStatus.textContent = '';
+      }
+      mouseButton.addEventListener('click', async () => {
+        if (!mouseToken || mouseButton.disabled) return;
+        mouseButton.disabled = true;
+        mouseStatus.textContent = '';
+        try {
+          const response = await fetch('/api/double_click', {
+            method: 'POST',
+            headers: { 'X-TV-Robot-Mouse-Token': mouseToken },
+          });
+          if (response.status === 401) {
+            mouseToken = null;
+            try { sessionStorage.removeItem(mouseStorageKey); } catch (_) {}
+            mouseStatus.textContent = '配對已失效，請重新掃描 QR code。';
+          } else if (!response.ok) {
+            mouseStatus.textContent = '無法送出滑鼠雙擊。';
+          }
+        } catch (_) {
+          mouseStatus.textContent = '無法連線到電腦。';
+        } finally {
+          mouseButton.disabled = !mouseToken;
+        }
+      });
+
+      $volDown.on('click', () => axios.post('/api/volume_down').catch((err) => alert(err)));
+      $volUp.on('click', () => axios.post('/api/volume_up').catch((err) => alert(err)));
+      $sleep.on('click', () => {
         if ($sleep.prop('disabled')) return;
         axios.post('/api/sleep').catch((err) => alert(err));
       });
