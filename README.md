@@ -46,7 +46,9 @@ On first run:
 cargo install --git https://github.com/LarryLuTW/TV-robot
 ```
 
-Requires the Rust toolchain. On Linux you'll also need `libxdo-dev`.
+The repository pins Rust 1.100.1 in `rust-toolchain.toml`. With rustup installed,
+run `cargo build --locked --release` from the checkout. On Linux you'll also
+need `libxdo-dev`.
 
 ## Run
 
@@ -59,6 +61,18 @@ Requires the Rust toolchain. On Linux you'll also need `libxdo-dev`.
 #### 3. Scan this QRCode with your phone to control the computer.
 
 <img width="328" alt="Screen Shot 2021-03-31 at 3 58 18 PM" src="https://user-images.githubusercontent.com/10403741/113110769-08e64800-923a-11eb-81cb-7b0abb651cde.png">
+
+### Mouse double-click
+
+Scan the terminal QR code, then tap **滑鼠雙擊** once to send a left-button
+double-click at the computer's current pointer position. This works independently
+of the play/pause button. You may need to grant Accessibility permission on macOS.
+
+The QR code pairs the current browser tab for mouse input. Scan again after
+restarting TV-robot. Use TV-robot only on a trusted local network; don't
+port-forward it to the Internet. The existing keyboard controls are not paired.
+For same-computer testing, set `TV_ROBOT_BIND_ADDR=127.0.0.1:3000` before starting
+the server to keep it off the network.
 
 ## Upgrade Dependencies
 
