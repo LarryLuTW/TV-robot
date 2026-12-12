@@ -1,5 +1,6 @@
-use actix_web::{web, App, HttpResponse, HttpServer, Responder};
+use actix_web::{web, App, HttpRequest, HttpResponse, HttpServer, Responder};
 use enigo::*;
+use std::{sync::Mutex, time::Duration};
 
 use mime_guess::from_path;
 use rust_embed::RustEmbed;
@@ -27,6 +28,75 @@ fn press(key: enigo::Key) {
         let _ = en.key(key, enigo::Direction::Click);
     } else {
         eprintln!("Failed to initialize Enigo");
+    }
+}
+
+// Only the mouse button requires pairing; the keyboard controls keep their behavior.
+struct MouseControl {
+    token: String,
+    click: Mutex<fn() -> Result<(), String>>,
+}
+
+impl MouseControl {
+    fn new(token: String, click: fn() -> Result<(), String>) -> Self {
+        Self {
+            token,
+            click: Mutex::new(click),
+        }
+    }
+}
+
+fn make_mouse_token() -> std::io::Result<String> {
+    use std::fmt::Write as _;
+    let mut bytes = [0_u8; 16];
+    getrandom::fill(&mut bytes).map_err(|error| std::io::Error::other(error.to_string()))?;
+    let mut token = String::with_capacity(32);
+    for byte in bytes {
+        write!(&mut token, "{byte:02x}").expect("writing to String cannot fail");
+    }
+    Ok(token)
+}
+
+fn double_click_left() -> Result<(), String> {
+    // On macOS Enigo tracks the click count per instance. Both clicks must use
+    // the same instance, with no pointer movement between them.
+    let mut enigo = Enigo::new(&Settings::default()).map_err(|error| error.to_string())?;
+    enigo
+        .button(Button::Left, Direction::Click)
+        .map_err(|error| error.to_string())?;
+    std::thread::sleep(Duration::from_millis(35));
+    enigo
+        .button(Button::Left, Direction::Click)
+        .map_err(|error| error.to_string())
+}
+
+async fn double_click(req: HttpRequest, mouse: web::Data<MouseControl>) -> HttpResponse {
+    // A custom header prevents cross-origin forms from triggering a click.
+    // The server does not grant CORS access to this endpoint.
+    if req
+        .headers()
+        .get("x-tv-robot-mouse-token")
+        .map(|value| value.as_bytes())
+        != Some(mouse.token.as_bytes())
+    {
+        return HttpResponse::Unauthorized().finish();
+    }
+
+    match web::block(move || {
+        let click = mouse.click.lock().map_err(|error| error.to_string())?;
+        click()
+    })
+    .await
+    {
+        Ok(Ok(())) => HttpResponse::NoContent().finish(),
+        Ok(Err(error)) => {
+            eprintln!("Mouse input failed: {error}");
+            HttpResponse::InternalServerError().body("Could not send mouse input")
+        }
+        Err(error) => {
+            eprintln!("Mouse input task failed: {error}");
+            HttpResponse::InternalServerError().body("Could not send mouse input")
+        }
     }
 }
 
@@ -87,13 +157,28 @@ async fn platform() -> impl Responder {
 
 #[actix_rt::main]
 async fn main() -> std::io::Result<()> {
-    let ip = local_ip_address::local_ip().unwrap().to_string();
-    let url = format!("http://{}:3000/", ip);
-    qr2term::print_qr(&url).unwrap();
-    println!("Server is running at: {}", url);
+    let bind_address = std::env::var("TV_ROBOT_BIND_ADDR")
+        .unwrap_or_else(|_| "0.0.0.0:3000".to_owned())
+        .parse::<std::net::SocketAddr>()
+        .map_err(|error| std::io::Error::new(std::io::ErrorKind::InvalidInput, error))?;
+    let advertised_address = if bind_address.ip().is_unspecified() {
+        let ip = local_ip_address::local_ip().map_err(|error| {
+            std::io::Error::other(format!("Cannot find the LAN address: {error}. Set TV_ROBOT_BIND_ADDR to a local address and port."))
+        })?;
+        std::net::SocketAddr::new(ip, bind_address.port())
+    } else {
+        bind_address
+    };
+    let url = format!("http://{advertised_address}/");
+    let mouse = web::Data::new(MouseControl::new(make_mouse_token()?, double_click_left));
+    let paired_url = format!("{url}#mouse={}", mouse.token);
+    qr2term::print_qr(&paired_url).unwrap();
+    println!("Server is running at: {url}");
+    println!("Scan the QR code to pair the mouse button.");
 
-    HttpServer::new(|| {
+    HttpServer::new(move || {
         App::new()
+            .app_data(mouse.clone())
             .route("/", web::get().to(index))
             .route("/api/platform", web::get().to(platform))
             .route("/api/space", web::post().to(press_space))
@@ -101,9 +186,52 @@ async fn main() -> std::io::Result<()> {
             .route("/api/right", web::post().to(press_right))
             .route("/api/volume_down", web::post().to(volume_down))
             .route("/api/volume_up", web::post().to(volume_up))
+            .route("/api/double_click", web::post().to(double_click))
             .route("/api/sleep", web::post().to(sleep_display))
     })
-    .bind("0.0.0.0:3000")?
+    .bind(bind_address)?
     .run()
     .await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use actix_web::{http::StatusCode, test};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    #[actix_rt::test]
+    async fn double_click_requires_pairing_and_calls_input_once() {
+        static CLICKS: AtomicUsize = AtomicUsize::new(0);
+        let app = test::init_service(
+            App::new()
+                .app_data(web::Data::new(MouseControl::new(
+                    "test-token".into(),
+                    || {
+                        CLICKS.fetch_add(1, Ordering::Relaxed);
+                        Ok(())
+                    },
+                )))
+                .route("/api/double_click", web::post().to(double_click)),
+        )
+        .await;
+
+        for token in [None, Some("wrong-token"), Some("test-token")] {
+            let mut request = test::TestRequest::post().uri("/api/double_click");
+            if let Some(token) = token {
+                request = request.insert_header(("x-tv-robot-mouse-token", token));
+            }
+            let response = test::call_service(&app, request.to_request()).await;
+            let expected = if token == Some("test-token") {
+                StatusCode::NO_CONTENT
+            } else {
+                StatusCode::UNAUTHORIZED
+            };
+            assert_eq!(response.status(), expected);
+            assert_eq!(
+                CLICKS.load(Ordering::Relaxed),
+                usize::from(expected == StatusCode::NO_CONTENT)
+            );
+        }
+    }
 }
