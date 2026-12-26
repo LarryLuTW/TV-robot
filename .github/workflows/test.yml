@@ -45,6 +45,11 @@ jobs:
           esac
           kill $PID || true
 
+      - name: Check Windows runtime dependencies
+        if: matrix.os == 'windows-latest'
+        shell: bash
+        run: bash .github/scripts/check-windows-runtime.sh target/release/tv-robot.exe
+
       - name: Smoke test (Windows)
         if: matrix.os == 'windows-latest'
         shell: pwsh

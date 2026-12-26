@@ -26,6 +26,8 @@ On first run, macOS may block the binary because it's unsigned. Go to *System Se
 
 #### Windows
 
+The Windows x64 build includes the Visual C++ runtime. You can copy the `.exe` to another Windows 10 or 11 x64 PC without installing the Visual C++ Redistributable.
+
 Double-click the `.exe`, or run it from PowerShell:
 
 ```powershell
